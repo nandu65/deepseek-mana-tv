@@ -132,9 +132,14 @@ function parseM3U(text) {
       pending = { name };
     } else if (line.startsWith('#')) {
     } else if (pending) {
-      pending.url = line; out.push(pending); pending = null;
+      // Split at pipe: real URL is before '|', headers after it are ignored
+      const realUrl = line.split('|')[0].trim();
+      pending.url = realUrl;
+      out.push(pending);
+      pending = null;
     } else {
-      out.push({ name: line, url: line });
+      const realUrl = line.split('|')[0].trim();
+      out.push({ name: realUrl, url: realUrl });
     }
   }
   return out;
@@ -147,7 +152,7 @@ function normalizeJson(data) {
     if (!it) continue;
     const url = it.url || it.link || it.hls || it.m3u8 || it.stream || it.src;
     const name = it.name || it.title || it.event || it.channel || it.id || 'Unnamed';
-    if (url) out.push({ name: String(name), url: String(url) });
+    if (url) out.push({ name: String(name), url: String(url).split('|')[0].trim() });
   }
   return out;
 }
