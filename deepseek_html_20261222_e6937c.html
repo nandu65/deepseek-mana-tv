@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>My Stream Hub</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --txt:#e6e9ef; --muted:#9aa3b2; --accent:#4f8cff; --ok:#22c55e; --warn:#f59e0b; --err:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+       background:var(--bg);color:var(--txt);height:100vh;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--panel);
+         border-bottom:1px solid var(--line)}
+  header h1{font-size:16px;margin:0;font-weight:600}
+  header .spacer{flex:1}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);
+         border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  main{flex:1;display:flex;min-height:0}
+  aside{width:360px;max-width:42vw;display:flex;flex-direction:column;
+        border-right:1px solid var(--line);background:var(--panel)}
+  .tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+  .tab{font-size:12px;padding:6px 10px;border-radius:999px;background:var(--panel2);
+       border:1px solid var(--line);cursor:pointer;white-space:nowrap}
+  .tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+  .search{padding:10px;border-bottom:1px solid var(--line)}
+  .search input{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);
+                background:var(--panel2);color:var(--txt);font-size:13px}
+  .list{flex:1;overflow:auto;padding:8px}
+  .item{padding:10px;border-radius:8px;cursor:pointer;border:1px solid transparent;font-size:13px;line-height:1.35}
+  .item:hover{background:var(--panel2)}
+  .item.active{background:var(--panel2);border-color:var(--accent)}
+  .item .name{font-weight:500}
+  .item .meta{color:var(--muted);font-size:11px;margin-top:2px;word-break:break-all}
+  .status{padding:10px 12px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
+  .status.err{color:var(--err)} .status.ok{color:var(--ok)} .status.warn{color:var(--warn)}
+  section.player{flex:1;display:flex;flex-direction:column;min-width:0;background:#000}
+  .video-wrap{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;background:#000}
+  video{width:100%;height:100%;max-height:100%;background:#000}
+  .nowbar{padding:10px 14px;background:var(--panel);border-top:1px solid var(--line);
+          font-size:13px;display:flex;gap:10px;align-items:center}
+  .nowbar .title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  @media (max-width:820px){
+    main{flex-direction:column}
+    aside{width:100%;max-width:none;height:45vh;border-right:none;border-bottom:1px solid var(--line)}
+    section.player{height:55vh}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 My Stream Hub</h1>
+  <span class="spacer"></span>
+  <button id="refreshBtn" class="primary">↻ Refresh</button>
+</header>
+
+<main>
+  <aside>
+    <div class="tabs" id="tabs"></div>
+    <div class="search"><input id="search" placeholder="Search events / channels…" /></div>
+    <div class="list" id="list"></div>
+    <div class="status" id="status">Loading…</div>
+  </aside>
+
+  <section class="player">
+    <div class="video-wrap"><video id="video" controls playsinline></video></div>
+    <div class="nowbar">
+      <span class="title" id="nowTitle">Nothing playing</span>
+      <span id="nowState" class="status" style="border:none;padding:0"></span>
+    </div>
+  </section>
+</main>
+
+<script>
+// YOUR WORKER PROXY URL
+const PROXY_BASE = 'https://stream-proxy.nandunaidu65.workers.dev';
+
+function proxy(url) {
+  return `${PROXY_BASE}/?url=${encodeURIComponent(url)}`;
+}
+
+const SOURCES = [
+  {
+    id: 'fancode-sayan',
+    label: 'FanCode (Sayan)',
+    useProxy: true,
+    m3u: 'https://raw.githubusercontent.com/sayanpal514-hue/FANCODE-AUTO-UPDATED-PLAYLIST/main/fancode.m3u',
+    json: 'https://raw.githubusercontent.com/sayanpal514-hue/FANCODE-AUTO-UPDATED-PLAYLIST/main/fancode.json'
+  },
+  {
+    id: 'sonyliv-sayan',
+    label: 'SonyLiv (Sayan)',
+    useProxy: false,
+    m3u: 'https://raw.githubusercontent.com/sayanpal514-hue/SONYLIV-AUTO-UPDATED-PLAYLIST/main/sonyliv.m3u',
+    json: 'https://raw.githubusercontent.com/sayanpal514-hue/SONYLIV-AUTO-UPDATED-PLAYLIST/main/sonyliv.json'
+  },
+  {
+    id: 'sonyliv-kajju',
+    label: 'SonyLiv (kajju027)',
+    useProxy: false,
+    m3u: 'https://raw.githubusercontent.com/kajju027/SonyLiv-Events-Json/main/sonyliv.m3u',
+    json: 'https://raw.githubusercontent.com/kajju027/SonyLiv-Events-Json/main/sonyliv.json'
+  },
+  {
+    id: 'fancode-byte',
+    label: 'FanCode (byte-capsule)',
+    useProxy: true,
+    m3u: 'https://raw.githubusercontent.com/byte-capsule/FanCode-Hls-Fetcher/main/Fancode_Live.m3u',
+    json: 'https://raw.githubusercontent.com/byte-capsule/FanCode-Hls-Fetcher/main/Fancode_hls_m3u8.Json'
+  }
+];
+
+const state = { activeSource: SOURCES[0].id, entries: [], filter: '', hls: null };
+const $ = (id) => document.getElementById(id);
+const tabsEl = $('tabs'), listEl = $('list'), statusEl = $('status');
+const videoEl = $('video'), nowTitleEl = $('nowTitle'), nowStateEl = $('nowState');
+
+function parseM3U(text) {
+  const lines = text.split(/\r?\n/);
+  const out = []; let pending = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      const comma = line.lastIndexOf(',');
+      const name = comma >= 0 ? line.slice(comma + 1).trim() : 'Unnamed';
+      pending = { name };
+    } else if (line.startsWith('#')) {
+    } else if (pending) {
+      pending.url = line; out.push(pending); pending = null;
+    } else {
+      out.push({ name: line, url: line });
+    }
+  }
+  return out;
+}
+
+function normalizeJson(data) {
+  const arr = Array.isArray(data) ? data : (data.events || data.channels || data.data || data.items || []);
+  const out = [];
+  for (const it of arr) {
+    if (!it) continue;
+    const url = it.url || it.link || it.hls || it.m3u8 || it.stream || it.src;
+    const name = it.name || it.title || it.event || it.channel || it.id || 'Unnamed';
+    if (url) out.push({ name: String(name), url: String(url) });
+  }
+  return out;
+}
+
+async function fetchSourceText(url, useProxy) {
+  const target = useProxy ? proxy(url) : url;
+  const res = await fetch(target, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
+async function loadSource(src) {
+  state.activeSource = src.id;
+  state.entries = [];
+  state.filter = $('search').value = '';
+  renderTabs(); renderList();
+  statusEl.className = 'status'; statusEl.textContent = `Fetching ${src.label}…`;
+
+  try {
+    const text = await fetchSourceText(src.m3u, src.useProxy);
+    const entries = parseM3U(text);
+    if (!entries.length) throw new Error('Empty playlist');
+    state.entries = entries;
+    statusEl.className = 'status ok';
+    statusEl.textContent = `${entries.length} entries from ${src.label}`;
+    renderList();
+  } catch (e) {
+    try {
+      const jtxt = await fetchSourceText(src.json, src.useProxy);
+      const entries = normalizeJson(JSON.parse(jtxt));
+      if (!entries.length) throw new Error('Empty JSON');
+      state.entries = entries;
+      statusEl.className = 'status ok';
+      statusEl.textContent = `${entries.length} entries from ${src.label} (JSON)`;
+      renderList();
+    } catch (e2) {
+      statusEl.className = 'status err';
+      statusEl.textContent = `Failed: ${e.message}`;
+    }
+  }
+}
+
+function renderTabs() {
+  tabsEl.innerHTML = '';
+  for (const s of SOURCES) {
+    const b = document.createElement('button');
+    b.className = 'tab' + (s.id === state.activeSource ? ' active' : '');
+    b.textContent = s.label;
+    b.onclick = () => loadSource(s);
+    tabsEl.appendChild(b);
+  }
+}
+
+function renderList() {
+  const f = state.filter.toLowerCase();
+  const items = state.entries.filter(e => !f || e.name.toLowerCase().includes(f));
+  listEl.innerHTML = '';
+  if (!items.length) {
+    listEl.innerHTML = `<div style="padding:12px;color:#9aa3b2;font-size:12px">No entries.</div>`;
+    return;
+  }
+  for (const e of items) {
+    const d = document.createElement('div');
+    d.className = 'item';
+    const n = document.createElement('div'); n.className = 'name'; n.textContent = e.name;
+    const m = document.createElement('div'); m.className = 'meta'; m.textContent = e.url;
+    d.appendChild(n); d.appendChild(m);
+    d.onclick = () => playEntry(e, d, SOURCES.find(s => s.id === state.activeSource));
+    listEl.appendChild(d);
+  }
+}
+
+function playEntry(entry, el, src) {
+  document.querySelectorAll('.item.active').forEach(x => x.classList.remove('active'));
+  if (el) el.classList.add('active');
+  nowTitleEl.textContent = entry.name;
+  nowStateEl.textContent = ''; nowStateEl.className = 'status';
+
+  if (state.hls) { state.hls.destroy(); state.hls = null; }
+
+  const url = src && src.useProxy ? proxy(entry.url) : entry.url;
+
+  if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+    videoEl.src = url; videoEl.play().catch(()=>{});
+    nowStateEl.textContent = 'native HLS';
+    return;
+  }
+  if (window.Hls && Hls.isSupported()) {
+    const hls = new Hls({ enableWorker: true });
+    state.hls = hls;
+    hls.loadSource(url);
+    hls.attachMedia(videoEl);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { videoEl.play().catch(()=>{}); });
+    hls.on(Hls.Events.ERROR, (_, data) => {
+      if (data.fatal) {
+        nowStateEl.className = 'status err';
+        nowStateEl.textContent = `HLS error: ${data.details}`;
+      }
+    });
+    nowStateEl.textContent = 'hls.js';
+  } else {
+    nowStateEl.className = 'status err';
+    nowStateEl.textContent = 'HLS not supported';
+  }
+}
+
+$('search').addEventListener('input', (e) => { state.filter = e.target.value; renderList(); });
+$('refreshBtn').addEventListener('click', () => {
+  const src = SOURCES.find(s => s.id === state.activeSource);
+  if (src) loadSource(src);
+});
+
+renderTabs();
+loadSource(SOURCES[0]);
+</script>
+</body>
+</html>
